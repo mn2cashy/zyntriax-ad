@@ -69,14 +69,18 @@ jobs:
     needs: [chunk, audio]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm}
+      - run: npm ci --no-audit --no-fund
       - uses: actions/download-artifact@v4
         with: {path: parts, merge-multiple: true}
-      - name: concat + mux
+      - name: concat + mux (remotion's bundled ffmpeg)
         run: |
-          sudo apt-get install -y -qq ffmpeg >/dev/null
           cd parts
           ls chunk-*.mp4 | sort | sed "s/^/file '/;s/$/'/" > list.txt
-          ffmpeg -hide_banner -loglevel error -f concat -safe 0 -i list.txt -c copy video.mp4
-          ffmpeg -hide_banner -loglevel error -i video.mp4 -i audio.aac -c:v copy -c:a copy -shortest "../${COMP}.mp4"
+          npx remotion ffmpeg -hide_banner -loglevel error -f concat -safe 0 -i list.txt -c copy video.mp4
+          npx remotion ffmpeg -hide_banner -loglevel error -i video.mp4 -i audio.aac -c:v copy -c:a copy -shortest "../${COMP}.mp4"
+          ls -la "../${COMP}.mp4"
       - uses: actions/upload-artifact@v4
         with: {name: final, path: '${{ inputs.composition }}.mp4', retention-days: 7}
