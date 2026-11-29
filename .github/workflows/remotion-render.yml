@@ -1,0 +1,82 @@
+name: remotion-render
+on:
+  workflow_dispatch:
+    inputs:
+      composition: {description: 'composition id', required: true}
+      chunks: {description: 'parallel chunks (1-10)', default: '4'}
+      entry: {description: 'remotion entry file', default: 'src/index.ts'}
+
+permissions:
+  contents: read
+
+env:
+  COMP: ${{ inputs.composition }}
+  ENTRY: ${{ inputs.entry }}
+  CHUNKS: ${{ inputs.chunks }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          n=$(( CHUNKS < 1 ? 1 : (CHUNKS > 10 ? 10 : CHUNKS) ))
+          echo "matrix=$(seq -s, 0 $((n-1)) | sed 's/^/[/;s/$/]/')" >> "$GITHUB_OUTPUT"
+
+  chunk:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        i: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm}
+      - name: install
+        run: |
+          npm ci --no-audit --no-fund
+          V=$(node -p "require('remotion/package.json').version")
+          npm i --no-save --no-audit --no-fund @remotion/bundler@$V @remotion/renderer@$V
+          npx remotion browser ensure
+      - name: render chunk
+        run: |
+          n=$(node -e "console.log(JSON.parse(process.argv[1]).length)" '${{ needs.plan.outputs.matrix }}')
+          node .render/render.mjs chunk "$COMP" "$ENTRY" "${{ matrix.i }}" "$n"
+      - uses: actions/upload-artifact@v4
+        with: {name: 'chunk-${{ matrix.i }}', path: out-chunks/*.mp4, retention-days: 1}
+
+  audio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm}
+      - name: install
+        run: |
+          npm ci --no-audit --no-fund
+          V=$(node -p "require('remotion/package.json').version")
+          npm i --no-save --no-audit --no-fund @remotion/bundler@$V @remotion/renderer@$V
+          npx remotion browser ensure
+      - run: node .render/render.mjs audio "$COMP" "$ENTRY"
+      - uses: actions/upload-artifact@v4
+        with: {name: audio, path: out-chunks/audio.aac, retention-days: 1}
+
+  stitch:
+    needs: [chunk, audio]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: parts, merge-multiple: true}
+      - name: concat + mux
+        run: |
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          cd parts
+          ls chunk-*.mp4 | sort | sed "s/^/file '/;s/$/'/" > list.txt
+          ffmpeg -hide_banner -loglevel error -f concat -safe 0 -i list.txt -c copy video.mp4
+          ffmpeg -hide_banner -loglevel error -i video.mp4 -i audio.aac -c:v copy -c:a copy -shortest "../${COMP}.mp4"
+      - uses: actions/upload-artifact@v4
+        with: {name: final, path: '${{ inputs.composition }}.mp4', retention-days: 7}

@@ -1,0 +1,11 @@
+node_modules/
+out/
+out-chunks/
+voice/
+*.log
+*.onnx
+*.bin
+.env
+.env*
+*.p8
+*.pem
